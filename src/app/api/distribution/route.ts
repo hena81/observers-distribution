@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  clearAllDistribution,
   executeAutoDistribution,
   getTeacherStatistics,
   listAssignments,
@@ -83,6 +84,27 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "خطأ في تعديل التوزيع" },
       { status: 400 }
+    );
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const clearAll = req.nextUrl.searchParams.get("all");
+    if (clearAll !== "true") {
+      return NextResponse.json({ error: "معامل الحذف غير صالح" }, { status: 400 });
+    }
+
+    await clearAllDistribution();
+    return NextResponse.json({
+      assignments: [],
+      reserves: [],
+      stats: await getTeacherStatistics(),
+    });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "خطأ في حذف التوزيعات" },
+      { status: 500 }
     );
   }
 }

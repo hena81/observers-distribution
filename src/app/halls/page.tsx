@@ -92,6 +92,19 @@ export default function HallsPage() {
     setHalls(json.halls ?? []);
   };
 
+  const handleClearAll = async () => {
+    if (!confirm("هل أنت متأكد من حذف جميع القاعات؟ سيؤدي ذلك إلى حذف الجداول والاستبعادات والتوزيعات المرتبطة بها.")) return;
+    setFeedback(null);
+    const res = await fetch("/api/halls?all=true", { method: "DELETE" });
+    const json = await res.json();
+    if (!res.ok) {
+      setFeedback({ type: "err", text: json.error || "تعذر حذف القاعات" });
+      return;
+    }
+    setHalls(json.halls ?? []);
+    setFeedback({ type: "ok", text: "تم حذف جميع القاعات بنجاح." });
+  };
+
   const startEdit = (h: Hall) => {
     setEditingId(h.id);
     setName(h.name);
@@ -272,6 +285,15 @@ export default function HallsPage() {
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="p-4 border-b border-slate-200 flex items-center justify-between">
           <h2 className="font-bold text-slate-900">القاعات المسجلة ({halls.length})</h2>
+          {halls.length > 0 && (
+            <button
+              onClick={handleClearAll}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-rose-600 hover:bg-rose-50 border border-rose-200"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              حذف الكل
+            </button>
+          )}
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-right">

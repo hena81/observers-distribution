@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   addExclusionsBatch,
+  clearAllExclusions,
   listExclusions,
   listHalls,
   listTeachers,
@@ -61,6 +62,13 @@ export async function POST(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   try {
     const idParam = req.nextUrl.searchParams.get("id");
+    const clearAll = req.nextUrl.searchParams.get("all");
+
+    if (clearAll === "true") {
+      await clearAllExclusions();
+      return NextResponse.json({ exclusions: [] });
+    }
+
     if (!idParam) {
       return NextResponse.json({ error: "معرف الاستبعاد مطلوب" }, { status: 400 });
     }

@@ -10,6 +10,7 @@ import {
   FileSpreadsheet,
   X,
   RefreshCw,
+  Trash2,
 } from "lucide-react";
 import { buildWarningsForPair, pairKey } from "@/lib/distribution-engine";
 import { exportDistributionToExcel } from "@/lib/excel";
@@ -93,6 +94,27 @@ export default function DistributionPage() {
               ? "لا توجد لجان مفعّلة مطابقة لجدول الاختبارات. يرجى مراجعة القاعات وجدول الاختبارات."
               : `تم إتمام التوزيع لعدد ${s.totalSlots} لجنة (${s.fullyAssignedSlots} مكتملة، ${s.softWarningSlots} تنبيه أولوية، ${s.shortageSlots} نقص).`,
         });
+      }
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const handleClearAll = async () => {
+    if (!confirm("هل أنت متأكد من حذف جميع التوزيعات وقوائم الاحتياط؟")) return;
+    setRunning(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/distribution?all=true", { method: "DELETE" });
+      const json = await res.json();
+      if (!res.ok) {
+        setFeedback({ type: "err", text: json.error || "تعذر حذف التوزيعات" });
+      } else {
+        setAssignments(json.assignments ?? []);
+        setReserves(json.reserves ?? []);
+        setStats(json.stats ?? []);
+        setSelectedDate("ALL");
+        setFeedback({ type: "ok", text: "تم حذف جميع التوزيعات وقوائم الاحتياط بنجاح." });
       }
     } finally {
       setRunning(false);
@@ -228,6 +250,16 @@ export default function DistributionPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {(assignments.length > 0 || reserves.length > 0) && (
+            <button
+              onClick={handleClearAll}
+              disabled={running}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-sm font-semibold shadow-sm disabled:opacity-50"
+            >
+              <Trash2 className="w-4 h-4" />
+              حذف الكل
+            </button>
+          )}
           {assignments.length > 0 && (
             <button
               onClick={() => exportDistributionToExcel(assignments, reserves, stats)}

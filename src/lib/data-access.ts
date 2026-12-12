@@ -174,6 +174,20 @@ export async function removeHall(id: number): Promise<void> {
   await db.execute({ sql: "DELETE FROM halls WHERE id = ?", args: [id] });
 }
 
+export async function clearAllHalls(): Promise<void> {
+  const db = await getDb();
+  await db.batch(
+    [
+      "DELETE FROM assignments",
+      "DELETE FROM reserves",
+      "DELETE FROM exclusions",
+      "DELETE FROM hall_schedules",
+      "DELETE FROM halls",
+    ],
+    "write"
+  );
+}
+
 export async function listExams(): Promise<Exam[]> {
   const db = await getDb();
   const res = await db.execute(
@@ -356,6 +370,11 @@ export async function removeExclusion(id: number): Promise<void> {
   await db.execute({ sql: "DELETE FROM exclusions WHERE id = ?", args: [id] });
 }
 
+export async function clearAllExclusions(): Promise<void> {
+  const db = await getDb();
+  await db.execute("DELETE FROM exclusions");
+}
+
 export async function listAssignments(executor?: SqlExecutor): Promise<Assignment[]> {
   const db = executor ?? (await getDb());
   const res = await db.execute(
@@ -400,6 +419,11 @@ export async function listReserves(): Promise<Reserve[]> {
      ORDER BY r.exam_date ASC, t.name ASC`
   );
   return mapRows<Reserve>(res.rows);
+}
+
+export async function clearAllDistribution(): Promise<void> {
+  const db = await getDb();
+  await db.batch(["DELETE FROM assignments", "DELETE FROM reserves"], "write");
 }
 
 export async function executeAutoDistribution(targetDate?: string) {
