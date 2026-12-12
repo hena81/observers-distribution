@@ -1,8 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  // Keep built-in node:sqlite external if referenced directly
-  serverExternalPackages: ["node:sqlite"],
+  // Keep libSQL native client external for server routes
+  serverExternalPackages: ["@libsql/client"],
 };
 
 export default nextConfig;

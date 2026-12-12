@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import {
+  addExclusionIfMissing,
   bulkUpsertExams,
   bulkUpsertTeachers,
   createOrUpdateHall,
@@ -8,13 +9,14 @@ import {
   listHalls,
   listTeachers,
 } from "@/lib/data-access";
-import { getDb } from "@/lib/db";
 
 export async function POST() {
   try {
-    const existingTeachers = listTeachers();
-    const existingHalls = listHalls();
-    const existingExams = listExams();
+    const [existingTeachers, existingHalls, existingExams] = await Promise.all([
+      listTeachers(),
+      listHalls(),
+      listExams(),
+    ]);
 
     if (
       existingTeachers.length > 0 ||
@@ -27,7 +29,7 @@ export async function POST() {
       );
     }
 
-    bulkUpsertTeachers([
+    await bulkUpsertTeachers([
       { civil_id: "285010101001", name: "أحمد محمد العتيبي", subject: "الرياضيات", nationality: "كويتي" },
       { civil_id: "286020201002", name: "خالد عبدالله المطيري", subject: "اللغة العربية", nationality: "كويتي" },
       { civil_id: "287030301003", name: "محمود السيد حسن", subject: "الرياضيات", nationality: "مصري" },
@@ -42,12 +44,12 @@ export async function POST() {
       { civil_id: "296121201012", name: "حسام الدين مصطفى", subject: "الفيزياء", nationality: "مصري" },
     ]);
 
-    const h1 = createOrUpdateHall({ name: "لجنة 1", grade: "العاشر", capacity: 24, notes: "الدور الأرضي" });
-    createOrUpdateHall({ name: "لجنة 2", grade: "العاشر", capacity: 24, notes: "الدور الأرضي" });
-    createOrUpdateHall({ name: "لجنة 3", grade: "الحادي عشر", capacity: 25, notes: "الدور الأول" });
-    createOrUpdateHall({ name: "لجنة 4", grade: "الثاني عشر", capacity: 25, notes: "الدور الثاني" });
+    const h1 = await createOrUpdateHall({ name: "لجنة 1", grade: "العاشر", capacity: 24, notes: "الدور الأرضي" });
+    await createOrUpdateHall({ name: "لجنة 2", grade: "العاشر", capacity: 24, notes: "الدور الأرضي" });
+    await createOrUpdateHall({ name: "لجنة 3", grade: "الحادي عشر", capacity: 25, notes: "الدور الأول" });
+    await createOrUpdateHall({ name: "لجنة 4", grade: "الثاني عشر", capacity: 25, notes: "الدور الثاني" });
 
-    bulkUpsertExams([
+    await bulkUpsertExams([
       { exam_date: "2026-12-13", day_name: "الأحد", period: "الفترة الأولى", grade: "العاشر", subject: "الرياضيات" },
       { exam_date: "2026-12-13", day_name: "الأحد", period: "الفترة الأولى", grade: "الحادي عشر", subject: "اللغة العربية" },
       { exam_date: "2026-12-13", day_name: "الأحد", period: "الفترة الأولى", grade: "الثاني عشر", subject: "الفيزياء" },
@@ -59,19 +61,23 @@ export async function POST() {
       { exam_date: "2026-12-15", day_name: "الثلاثاء", period: "الفترة الأولى", grade: "الثاني عشر", subject: "التربية الإسلامية" },
     ]);
 
-    const teachers = listTeachers();
+    const teachers = await listTeachers();
     if (teachers.length > 0) {
-      getDb()
-        .prepare("INSERT OR IGNORE INTO exclusions (teacher_id, hall_id, reason) VALUES (?, ?, ?)")
-        .run(teachers[0].id, h1.id, "مثال: قرابة طالب باللجنة");
+      await addExclusionIfMissing(teachers[0].id, h1.id, "مثال: قرابة طالب باللجنة");
     }
+
+    const [halls, exams, exclusions] = await Promise.all([
+      listHalls(),
+      listExams(),
+      listExclusions(),
+    ]);
 
     return NextResponse.json({
       ok: true,
-      teachers: listTeachers().length,
-      halls: listHalls().length,
-      exams: listExams().length,
-      exclusions: listExclusions().length,
+      teachers: teachers.length,
+      halls: halls.length,
+      exams: exams.length,
+      exclusions: exclusions.length,
     });
   } catch (err) {
     return NextResponse.json(

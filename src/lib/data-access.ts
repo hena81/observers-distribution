@@ -1,4 +1,5 @@
-import { getDb, runInTransaction } from "./db";
+import type { InStatement, Row } from "@libsql/client";
+import { getDb, runInTransaction, type SqlExecutor } from "./db";
 import {
   generateDistribution,
   recomputeAllAssignmentWarnings,
@@ -16,150 +17,180 @@ import type {
   TeacherStats,
 } from "./types";
 
-export function listTeachers(): Teacher[] {
-  const db = getDb();
-  return db
-    .prepare("SELECT id, civil_id, name, subject, nationality, created_at FROM teachers ORDER BY name ASC")
-    .all() as unknown as Teacher[];
+function mapRows<T>(rows: Row[]): T[] {
+  return rows.map((r) => ({ ...r })) as unknown as T[];
 }
 
-export function createOrUpdateTeacher(input: {
+function mapFirstRow<T>(rows: Row[]): T | undefined {
+  return rows[0] ? ({ ...rows[0] } as unknown as T) : undefined;
+}
+
+export async function listTeachers(executor?: SqlExecutor): Promise<Teacher[]> {
+  const db = executor ?? (await getDb());
+  const res = await db.execute(
+    "SELECT id, civil_id, name, subject, nationality, created_at FROM teachers ORDER BY name ASC"
+  );
+  return mapRows<Teacher>(res.rows);
+}
+
+export async function createOrUpdateTeacher(input: {
   id?: number;
   civil_id: string;
   name: string;
   subject: string;
   nationality: string;
-}): Teacher {
-  const db = getDb();
+}): Promise<Teacher> {
+  const db = await getDb();
   const civilId = input.civil_id.trim();
   const name = input.name.trim();
   const subject = input.subject.trim();
   const nationality = input.nationality.trim();
 
   if (input.id) {
-    db.prepare(
-      "UPDATE teachers SET civil_id = ?, name = ?, subject = ?, nationality = ? WHERE id = ?"
-    ).run(civilId, name, subject, nationality, input.id);
-    return db
-      .prepare("SELECT * FROM teachers WHERE id = ?")
-      .get(input.id) as unknown as Teacher;
+    await db.execute({
+      sql: "UPDATE teachers SET civil_id = ?, name = ?, subject = ?, nationality = ? WHERE id = ?",
+      args: [civilId, name, subject, nationality, input.id],
+    });
+    const res = await db.execute({
+      sql: "SELECT * FROM teachers WHERE id = ?",
+      args: [input.id],
+    });
+    return mapFirstRow<Teacher>(res.rows)!;
   }
 
-  db.prepare(
-    `INSERT INTO teachers (civil_id, name, subject, nationality)
+  await db.execute({
+    sql: `INSERT INTO teachers (civil_id, name, subject, nationality)
+          VALUES (?, ?, ?, ?)
+          ON CONFLICT(civil_id) DO UPDATE SET
+            name = excluded.name,
+            subject = excluded.subject,
+            nationality = excluded.nationality`,
+    args: [civilId, name, subject, nationality],
+  });
+
+  const res = await db.execute({
+    sql: "SELECT * FROM teachers WHERE civil_id = ?",
+    args: [civilId],
+  });
+  return mapFirstRow<Teacher>(res.rows)!;
+}
+
+export async function bulkUpsertTeachers(
+  rows: Array<{ civil_id: string; name: string; subject: string; nationality: string }>,
+  replaceAll = false
+): Promise<{ insertedOrUpdated: number; skipped: number }> {
+  const db = await getDb();
+  let count = 0;
+  let skipped = 0;
+  const stmts: InStatement[] = [];
+
+  if (replaceAll) {
+    stmts.push("DELETE FROM teachers");
+  }
+
+  const upsertSql = `INSERT INTO teachers (civil_id, name, subject, nationality)
      VALUES (?, ?, ?, ?)
      ON CONFLICT(civil_id) DO UPDATE SET
        name = excluded.name,
        subject = excluded.subject,
-       nationality = excluded.nationality`
-  ).run(civilId, name, subject, nationality);
+       nationality = excluded.nationality`;
 
-  return db
-    .prepare("SELECT * FROM teachers WHERE civil_id = ?")
-    .get(civilId) as unknown as Teacher;
-}
-
-export function bulkUpsertTeachers(
-  rows: Array<{ civil_id: string; name: string; subject: string; nationality: string }>,
-  replaceAll = false
-): { insertedOrUpdated: number; skipped: number } {
-  const db = getDb();
-  let count = 0;
-  let skipped = 0;
-
-  runInTransaction(db, () => {
-    if (replaceAll) {
-      db.prepare("DELETE FROM teachers").run();
+  for (const r of rows) {
+    const civilId = String(r.civil_id ?? "").trim();
+    const name = String(r.name ?? "").trim();
+    const subject = String(r.subject ?? "").trim();
+    const nationality = String(r.nationality ?? "").trim();
+    if (!civilId || !name || !subject || !nationality) {
+      skipped++;
+      continue;
     }
-    const stmt = db.prepare(
-      `INSERT INTO teachers (civil_id, name, subject, nationality)
-       VALUES (?, ?, ?, ?)
-       ON CONFLICT(civil_id) DO UPDATE SET
-         name = excluded.name,
-         subject = excluded.subject,
-         nationality = excluded.nationality`
-    );
+    stmts.push({ sql: upsertSql, args: [civilId, name, subject, nationality] });
+    count++;
+  }
 
-    for (const r of rows) {
-      const civilId = String(r.civil_id ?? "").trim();
-      const name = String(r.name ?? "").trim();
-      const subject = String(r.subject ?? "").trim();
-      const nationality = String(r.nationality ?? "").trim();
-      if (!civilId || !name || !subject || !nationality) {
-        skipped++;
-        continue;
-      }
-      stmt.run(civilId, name, subject, nationality);
-      count++;
-    }
-  });
+  if (stmts.length > 0) {
+    await db.batch(stmts, "write");
+  }
 
   return { insertedOrUpdated: count, skipped };
 }
 
-export function removeTeacher(id: number): void {
-  const db = getDb();
-  db.prepare("DELETE FROM teachers WHERE id = ?").run(id);
+export async function removeTeacher(id: number): Promise<void> {
+  const db = await getDb();
+  await db.execute({ sql: "DELETE FROM teachers WHERE id = ?", args: [id] });
 }
 
-export function listHalls(): Hall[] {
-  const db = getDb();
-  return db
-    .prepare("SELECT id, name, grade, capacity, notes, created_at FROM halls ORDER BY grade ASC, name ASC")
-    .all() as unknown as Hall[];
+export async function clearAllTeachers(): Promise<void> {
+  const db = await getDb();
+  await db.execute("DELETE FROM teachers");
 }
 
-export function createOrUpdateHall(input: {
+export async function listHalls(): Promise<Hall[]> {
+  const db = await getDb();
+  const res = await db.execute(
+    "SELECT id, name, grade, capacity, notes, created_at FROM halls ORDER BY grade ASC, name ASC"
+  );
+  return mapRows<Hall>(res.rows);
+}
+
+export async function createOrUpdateHall(input: {
   id?: number;
   name: string;
   grade: string;
   capacity?: number | null;
   notes?: string | null;
-}): Hall {
-  const db = getDb();
+}): Promise<Hall> {
+  const db = await getDb();
   const name = input.name.trim();
   const grade = input.grade.trim();
   const capacity = input.capacity ?? null;
   const notes = input.notes ? input.notes.trim() : null;
 
   if (input.id) {
-    db.prepare(
-      "UPDATE halls SET name = ?, grade = ?, capacity = ?, notes = ? WHERE id = ?"
-    ).run(name, grade, capacity, notes, input.id);
-    return db.prepare("SELECT * FROM halls WHERE id = ?").get(input.id) as unknown as Hall;
+    await db.execute({
+      sql: "UPDATE halls SET name = ?, grade = ?, capacity = ?, notes = ? WHERE id = ?",
+      args: [name, grade, capacity, notes, input.id],
+    });
+    const res = await db.execute({
+      sql: "SELECT * FROM halls WHERE id = ?",
+      args: [input.id],
+    });
+    return mapFirstRow<Hall>(res.rows)!;
   }
 
-  const res = db
-    .prepare("INSERT INTO halls (name, grade, capacity, notes) VALUES (?, ?, ?, ?)")
-    .run(name, grade, capacity, notes);
-  return db
-    .prepare("SELECT * FROM halls WHERE id = ?")
-    .get(Number(res.lastInsertRowid)) as unknown as Hall;
+  const insertRes = await db.execute({
+    sql: "INSERT INTO halls (name, grade, capacity, notes) VALUES (?, ?, ?, ?)",
+    args: [name, grade, capacity, notes],
+  });
+  const res = await db.execute({
+    sql: "SELECT * FROM halls WHERE id = ?",
+    args: [Number(insertRes.lastInsertRowid)],
+  });
+  return mapFirstRow<Hall>(res.rows)!;
 }
 
-export function removeHall(id: number): void {
-  const db = getDb();
-  db.prepare("DELETE FROM halls WHERE id = ?").run(id);
+export async function removeHall(id: number): Promise<void> {
+  const db = await getDb();
+  await db.execute({ sql: "DELETE FROM halls WHERE id = ?", args: [id] });
 }
 
-export function listExams(): Exam[] {
-  const db = getDb();
-  return db
-    .prepare(
-      "SELECT id, exam_date, day_name, period, grade, subject, created_at FROM exams ORDER BY exam_date ASC, period ASC, grade ASC"
-    )
-    .all() as unknown as Exam[];
+export async function listExams(): Promise<Exam[]> {
+  const db = await getDb();
+  const res = await db.execute(
+    "SELECT id, exam_date, day_name, period, grade, subject, created_at FROM exams ORDER BY exam_date ASC, period ASC, grade ASC"
+  );
+  return mapRows<Exam>(res.rows);
 }
 
-export function createOrUpdateExam(input: {
+export async function createOrUpdateExam(input: {
   id?: number;
   exam_date: string;
   day_name?: string;
   period: string;
   grade: string;
   subject: string;
-}): Exam {
-  const db = getDb();
+}): Promise<Exam> {
+  const db = await getDb();
   const examDate = input.exam_date.trim();
   const dayName = (input.day_name || getArabicDayName(examDate)).trim();
   const period = normalizePeriod(input.period);
@@ -167,26 +198,34 @@ export function createOrUpdateExam(input: {
   const subject = input.subject.trim();
 
   if (input.id) {
-    db.prepare(
-      "UPDATE exams SET exam_date = ?, day_name = ?, period = ?, grade = ?, subject = ? WHERE id = ?"
-    ).run(examDate, dayName, period, grade, subject, input.id);
-    return db.prepare("SELECT * FROM exams WHERE id = ?").get(input.id) as unknown as Exam;
+    await db.execute({
+      sql: "UPDATE exams SET exam_date = ?, day_name = ?, period = ?, grade = ?, subject = ? WHERE id = ?",
+      args: [examDate, dayName, period, grade, subject, input.id],
+    });
+    const res = await db.execute({
+      sql: "SELECT * FROM exams WHERE id = ?",
+      args: [input.id],
+    });
+    return mapFirstRow<Exam>(res.rows)!;
   }
 
-  db.prepare(
-    `INSERT INTO exams (exam_date, day_name, period, grade, subject)
-     VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT(exam_date, period, grade) DO UPDATE SET
-       day_name = excluded.day_name,
-       subject = excluded.subject`
-  ).run(examDate, dayName, period, grade, subject);
+  await db.execute({
+    sql: `INSERT INTO exams (exam_date, day_name, period, grade, subject)
+          VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT(exam_date, period, grade) DO UPDATE SET
+            day_name = excluded.day_name,
+            subject = excluded.subject`,
+    args: [examDate, dayName, period, grade, subject],
+  });
 
-  return db
-    .prepare("SELECT * FROM exams WHERE exam_date = ? AND period = ? AND grade = ?")
-    .get(examDate, period, grade) as unknown as Exam;
+  const res = await db.execute({
+    sql: "SELECT * FROM exams WHERE exam_date = ? AND period = ? AND grade = ?",
+    args: [examDate, period, grade],
+  });
+  return mapFirstRow<Exam>(res.rows)!;
 }
 
-export function bulkUpsertExams(
+export async function bulkUpsertExams(
   rows: Array<{
     exam_date: string;
     day_name?: string;
@@ -195,131 +234,145 @@ export function bulkUpsertExams(
     subject: string;
   }>,
   replaceAll = false
-): { insertedOrUpdated: number; skipped: number } {
-  const db = getDb();
+): Promise<{ insertedOrUpdated: number; skipped: number }> {
+  const db = await getDb();
   let count = 0;
   let skipped = 0;
+  const stmts: InStatement[] = [];
 
-  runInTransaction(db, () => {
-    if (replaceAll) {
-      db.prepare("DELETE FROM exams").run();
-    }
-    const stmt = db.prepare(
-      `INSERT INTO exams (exam_date, day_name, period, grade, subject)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(exam_date, period, grade) DO UPDATE SET
-         day_name = excluded.day_name,
-         subject = excluded.subject`
-    );
+  if (replaceAll) {
+    stmts.push("DELETE FROM exams");
+  }
 
-    for (const r of rows) {
-      const examDate = String(r.exam_date ?? "").trim();
-      const grade = String(r.grade ?? "").trim();
-      const subject = String(r.subject ?? "").trim();
-      if (!examDate || !grade || !subject) {
-        skipped++;
-        continue;
-      }
-      const dayName = (r.day_name && String(r.day_name).trim()) || getArabicDayName(examDate);
-      const period = normalizePeriod(r.period);
-      stmt.run(examDate, dayName, period, grade, subject);
-      count++;
+  const upsertSql = `INSERT INTO exams (exam_date, day_name, period, grade, subject)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(exam_date, period, grade) DO UPDATE SET
+       day_name = excluded.day_name,
+       subject = excluded.subject`;
+
+  for (const r of rows) {
+    const examDate = String(r.exam_date ?? "").trim();
+    const grade = String(r.grade ?? "").trim();
+    const subject = String(r.subject ?? "").trim();
+    if (!examDate || !grade || !subject) {
+      skipped++;
+      continue;
     }
-  });
+    const dayName = (r.day_name && String(r.day_name).trim()) || getArabicDayName(examDate);
+    const period = normalizePeriod(r.period);
+    stmts.push({ sql: upsertSql, args: [examDate, dayName, period, grade, subject] });
+    count++;
+  }
+
+  if (stmts.length > 0) {
+    await db.batch(stmts, "write");
+  }
 
   return { insertedOrUpdated: count, skipped };
 }
 
-export function removeExam(id: number): void {
-  const db = getDb();
-  db.prepare("DELETE FROM exams WHERE id = ?").run(id);
+export async function removeExam(id: number): Promise<void> {
+  const db = await getDb();
+  await db.execute({ sql: "DELETE FROM exams WHERE id = ?", args: [id] });
 }
 
-export function listHallSchedules(): HallSchedule[] {
-  const db = getDb();
-  return db
-    .prepare("SELECT id, hall_id, exam_date, period, is_active FROM hall_schedules")
-    .all() as unknown as HallSchedule[];
+export async function clearAllExams(): Promise<void> {
+  const db = await getDb();
+  await db.execute("DELETE FROM exams");
 }
 
-export function upsertHallSchedulesBatch(
+export async function listHallSchedules(): Promise<HallSchedule[]> {
+  const db = await getDb();
+  const res = await db.execute("SELECT id, hall_id, exam_date, period, is_active FROM hall_schedules");
+  return mapRows<HallSchedule>(res.rows);
+}
+
+export async function upsertHallSchedulesBatch(
   items: Array<{ hall_id: number; exam_date: string; period: string; is_active: boolean }>
-): void {
-  const db = getDb();
-  runInTransaction(db, () => {
-    const stmt = db.prepare(
-      `INSERT INTO hall_schedules (hall_id, exam_date, period, is_active)
-       VALUES (?, ?, ?, ?)
-       ON CONFLICT(hall_id, exam_date, period) DO UPDATE SET
-         is_active = excluded.is_active`
-    );
-    for (const item of items) {
-      stmt.run(item.hall_id, item.exam_date, normalizePeriod(item.period), item.is_active ? 1 : 0);
-    }
-  });
+): Promise<void> {
+  if (items.length === 0) return;
+  const db = await getDb();
+  const sql = `INSERT INTO hall_schedules (hall_id, exam_date, period, is_active)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(hall_id, exam_date, period) DO UPDATE SET
+       is_active = excluded.is_active`;
+  const stmts: InStatement[] = items.map((item) => ({
+    sql,
+    args: [item.hall_id, item.exam_date, normalizePeriod(item.period), item.is_active ? 1 : 0],
+  }));
+  await db.batch(stmts, "write");
 }
 
-export function listExclusions(): Exclusion[] {
-  const db = getDb();
-  return db
-    .prepare(
-      `SELECT e.id, e.teacher_id, e.hall_id, e.reason,
-              t.name AS teacher_name, t.civil_id AS teacher_civil_id, t.subject AS teacher_subject,
-              h.name AS hall_name, h.grade AS hall_grade
-       FROM exclusions e
-       JOIN teachers t ON t.id = e.teacher_id
-       JOIN halls h ON h.id = e.hall_id
-       ORDER BY h.name ASC, t.name ASC`
-    )
-    .all() as unknown as Exclusion[];
+export async function listExclusions(executor?: SqlExecutor): Promise<Exclusion[]> {
+  const db = executor ?? (await getDb());
+  const res = await db.execute(
+    `SELECT e.id, e.teacher_id, e.hall_id, e.reason,
+            t.name AS teacher_name, t.civil_id AS teacher_civil_id, t.subject AS teacher_subject,
+            h.name AS hall_name, h.grade AS hall_grade
+     FROM exclusions e
+     JOIN teachers t ON t.id = e.teacher_id
+     JOIN halls h ON h.id = e.hall_id
+     ORDER BY h.name ASC, t.name ASC`
+  );
+  return mapRows<Exclusion>(res.rows);
 }
 
-export function addExclusionsBatch(
+export async function addExclusionsBatch(
   teacherIds: number[],
   hallIds: number[],
   reason?: string
-): number {
-  const db = getDb();
-  let added = 0;
-  runInTransaction(db, () => {
-    const stmt = db.prepare(
-      `INSERT INTO exclusions (teacher_id, hall_id, reason)
-       VALUES (?, ?, ?)
-       ON CONFLICT(teacher_id, hall_id) DO UPDATE SET reason = excluded.reason`
-    );
-    for (const tid of teacherIds) {
-      for (const hid of hallIds) {
-        stmt.run(tid, hid, reason?.trim() || null);
-        added++;
-      }
+): Promise<number> {
+  const db = await getDb();
+  const sql = `INSERT INTO exclusions (teacher_id, hall_id, reason)
+     VALUES (?, ?, ?)
+     ON CONFLICT(teacher_id, hall_id) DO UPDATE SET reason = excluded.reason`;
+  const reasonVal = reason?.trim() || null;
+  const stmts: InStatement[] = [];
+  for (const tid of teacherIds) {
+    for (const hid of hallIds) {
+      stmts.push({ sql, args: [tid, hid, reasonVal] });
     }
+  }
+  if (stmts.length > 0) {
+    await db.batch(stmts, "write");
+  }
+  return stmts.length;
+}
+
+export async function addExclusionIfMissing(
+  teacherId: number,
+  hallId: number,
+  reason: string
+): Promise<void> {
+  const db = await getDb();
+  await db.execute({
+    sql: "INSERT OR IGNORE INTO exclusions (teacher_id, hall_id, reason) VALUES (?, ?, ?)",
+    args: [teacherId, hallId, reason],
   });
-  return added;
 }
 
-export function removeExclusion(id: number): void {
-  const db = getDb();
-  db.prepare("DELETE FROM exclusions WHERE id = ?").run(id);
+export async function removeExclusion(id: number): Promise<void> {
+  const db = await getDb();
+  await db.execute({ sql: "DELETE FROM exclusions WHERE id = ?", args: [id] });
 }
 
-export function listAssignments(): Assignment[] {
-  const db = getDb();
-  const rows = db
-    .prepare(
-      `SELECT a.*,
-              h.name AS hall_name, h.grade AS hall_grade,
-              t1.name AS teacher1_name, t1.civil_id AS teacher1_civil_id,
-              t1.subject AS teacher1_subject, t1.nationality AS teacher1_nationality,
-              t2.name AS teacher2_name, t2.civil_id AS teacher2_civil_id,
-              t2.subject AS teacher2_subject, t2.nationality AS teacher2_nationality
-       FROM assignments a
-       JOIN halls h ON h.id = a.hall_id
-       LEFT JOIN teachers t1 ON t1.id = a.teacher1_id
-       LEFT JOIN teachers t2 ON t2.id = a.teacher2_id
-       ORDER BY a.exam_date ASC, a.period ASC, h.name ASC`
-    )
-    .all() as unknown as Array<Omit<Assignment, "warnings"> & { warnings: string }>;
+export async function listAssignments(executor?: SqlExecutor): Promise<Assignment[]> {
+  const db = executor ?? (await getDb());
+  const res = await db.execute(
+    `SELECT a.*,
+            h.name AS hall_name, h.grade AS hall_grade,
+            t1.name AS teacher1_name, t1.civil_id AS teacher1_civil_id,
+            t1.subject AS teacher1_subject, t1.nationality AS teacher1_nationality,
+            t2.name AS teacher2_name, t2.civil_id AS teacher2_civil_id,
+            t2.subject AS teacher2_subject, t2.nationality AS teacher2_nationality
+     FROM assignments a
+     JOIN halls h ON h.id = a.hall_id
+     LEFT JOIN teachers t1 ON t1.id = a.teacher1_id
+     LEFT JOIN teachers t2 ON t2.id = a.teacher2_id
+     ORDER BY a.exam_date ASC, a.period ASC, h.name ASC`
+  );
 
+  const rows = mapRows<Omit<Assignment, "warnings"> & { warnings: string }>(res.rows);
   return rows.map((r) => ({
     ...r,
     warnings: parseWarnings(r.warnings),
@@ -336,29 +389,31 @@ function parseWarnings(raw: string | null | undefined): AssignmentWarning[] {
   }
 }
 
-export function listReserves(): Reserve[] {
-  const db = getDb();
-  return db
-    .prepare(
-      `SELECT r.*,
-              t.name AS teacher_name, t.civil_id AS teacher_civil_id,
-              t.subject AS teacher_subject, t.nationality AS teacher_nationality
-       FROM reserves r
-       JOIN teachers t ON t.id = r.teacher_id
-       ORDER BY r.exam_date ASC, t.name ASC`
-    )
-    .all() as unknown as Reserve[];
+export async function listReserves(): Promise<Reserve[]> {
+  const db = await getDb();
+  const res = await db.execute(
+    `SELECT r.*,
+            t.name AS teacher_name, t.civil_id AS teacher_civil_id,
+            t.subject AS teacher_subject, t.nationality AS teacher_nationality
+     FROM reserves r
+     JOIN teachers t ON t.id = r.teacher_id
+     ORDER BY r.exam_date ASC, t.name ASC`
+  );
+  return mapRows<Reserve>(res.rows);
 }
 
-export function executeAutoDistribution(targetDate?: string) {
-  const db = getDb();
-  const teachers = listTeachers();
-  const halls = listHalls();
-  const exams = listExams();
-  const hallSchedules = listHallSchedules();
-  const exclusions = listExclusions();
-  const existingAssignments = targetDate ? listAssignments() : [];
-  const existingReserves = targetDate ? listReserves() : [];
+export async function executeAutoDistribution(targetDate?: string) {
+  const db = await getDb();
+  const [teachers, halls, exams, hallSchedules, exclusions, existingAssignments, existingReserves] =
+    await Promise.all([
+      listTeachers(),
+      listHalls(),
+      listExams(),
+      listHallSchedules(),
+      listExclusions(),
+      targetDate ? listAssignments() : Promise.resolve([]),
+      targetDate ? listReserves() : Promise.resolve([]),
+    ]);
 
   const result = generateDistribution({
     teachers,
@@ -371,24 +426,24 @@ export function executeAutoDistribution(targetDate?: string) {
     existingReserves,
   });
 
-  runInTransaction(db, () => {
-    if (targetDate) {
-      db.prepare("DELETE FROM assignments WHERE exam_date = ?").run(targetDate);
-      db.prepare("DELETE FROM reserves WHERE exam_date = ?").run(targetDate);
-    } else {
-      db.prepare("DELETE FROM assignments").run();
-      db.prepare("DELETE FROM reserves").run();
-    }
+  const stmts: InStatement[] = [];
+  if (targetDate) {
+    stmts.push({ sql: "DELETE FROM assignments WHERE exam_date = ?", args: [targetDate] });
+    stmts.push({ sql: "DELETE FROM reserves WHERE exam_date = ?", args: [targetDate] });
+  } else {
+    stmts.push("DELETE FROM assignments");
+    stmts.push("DELETE FROM reserves");
+  }
 
-    const insertAssignment = db.prepare(
-      `INSERT INTO assignments (
-         exam_date, day_name, period, hall_id, subject,
-         teacher1_id, teacher2_id, warnings, is_manual
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`
-    );
+  const insertAssignmentSql = `INSERT INTO assignments (
+     exam_date, day_name, period, hall_id, subject,
+     teacher1_id, teacher2_id, warnings, is_manual
+   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`;
 
-    for (const a of result.assignments) {
-      insertAssignment.run(
+  for (const a of result.assignments) {
+    stmts.push({
+      sql: insertAssignmentSql,
+      args: [
         a.exam_date,
         a.day_name,
         a.period,
@@ -396,56 +451,64 @@ export function executeAutoDistribution(targetDate?: string) {
         a.subject,
         a.teacher1_id,
         a.teacher2_id,
-        JSON.stringify(a.warnings)
-      );
-    }
+        JSON.stringify(a.warnings),
+      ],
+    });
+  }
 
-    const insertReserve = db.prepare(
-      `INSERT INTO reserves (exam_date, day_name, teacher_id) VALUES (?, ?, ?)`
-    );
+  const insertReserveSql = `INSERT INTO reserves (exam_date, day_name, teacher_id) VALUES (?, ?, ?)`;
+  for (const r of result.reserves) {
+    stmts.push({
+      sql: insertReserveSql,
+      args: [r.exam_date, r.day_name, r.teacher_id],
+    });
+  }
 
-    for (const r of result.reserves) {
-      insertReserve.run(r.exam_date, r.day_name, r.teacher_id);
-    }
-  });
+  await db.batch(stmts, "write");
 
+  const [assignments, reserves] = await Promise.all([listAssignments(), listReserves()]);
   return {
     ...result,
-    assignments: listAssignments(),
-    reserves: listReserves(),
+    assignments,
+    reserves,
   };
 }
 
-export function updateAssignmentManually(
+export async function updateAssignmentManually(
   assignmentId: number,
   teacher1Id: number | null,
   teacher2Id: number | null
-): { assignments: Assignment[]; reserves: Reserve[] } {
-  const db = getDb();
+): Promise<{ assignments: Assignment[]; reserves: Reserve[] }> {
+  const db = await getDb();
 
-  const current = db
-    .prepare("SELECT * FROM assignments WHERE id = ?")
-    .get(assignmentId) as unknown as Assignment | undefined;
+  const currentRes = await db.execute({
+    sql: "SELECT * FROM assignments WHERE id = ?",
+    args: [assignmentId],
+  });
+  const current = mapFirstRow<Assignment>(currentRes.rows);
 
   if (!current) {
     throw new Error("لم يتم العثور على سجل التوزيع المطلوب.");
   }
 
-  runInTransaction(db, () => {
-    db.prepare(
-      `UPDATE assignments
-       SET teacher1_id = ?, teacher2_id = ?, is_manual = 1, updated_at = datetime('now')
-       WHERE id = ?`
-    ).run(teacher1Id, teacher2Id, assignmentId);
+  await runInTransaction(db, async (tx) => {
+    await tx.execute({
+      sql: `UPDATE assignments
+            SET teacher1_id = ?, teacher2_id = ?, is_manual = 1, updated_at = datetime('now')
+            WHERE id = ?`,
+      args: [teacher1Id, teacher2Id, assignmentId],
+    });
 
     // Recompute reserves for that exam_date
-    const teachers = listTeachers();
-    const dayAssignments = db
-      .prepare("SELECT teacher1_id, teacher2_id FROM assignments WHERE exam_date = ?")
-      .all(current.exam_date) as unknown as Array<{
+    const teachers = await listTeachers(tx);
+    const dayRes = await tx.execute({
+      sql: "SELECT teacher1_id, teacher2_id FROM assignments WHERE exam_date = ?",
+      args: [current.exam_date],
+    });
+    const dayAssignments = mapRows<{
       teacher1_id: number | null;
       teacher2_id: number | null;
-    }>;
+    }>(dayRes.rows);
 
     const assignedToday = new Set<number>();
     for (const row of dayAssignments) {
@@ -453,36 +516,44 @@ export function updateAssignmentManually(
       if (row.teacher2_id) assignedToday.add(row.teacher2_id);
     }
 
-    db.prepare("DELETE FROM reserves WHERE exam_date = ?").run(current.exam_date);
-    const insertRes = db.prepare(
-      "INSERT INTO reserves (exam_date, day_name, teacher_id) VALUES (?, ?, ?)"
-    );
+    await tx.execute({
+      sql: "DELETE FROM reserves WHERE exam_date = ?",
+      args: [current.exam_date],
+    });
     for (const t of teachers) {
       if (!assignedToday.has(t.id)) {
-        insertRes.run(current.exam_date, current.day_name, t.id);
+        await tx.execute({
+          sql: "INSERT INTO reserves (exam_date, day_name, teacher_id) VALUES (?, ?, ?)",
+          args: [current.exam_date, current.day_name, t.id],
+        });
       }
     }
 
     // Recompute warnings across all assignments
-    const allAssignments = listAssignments();
-    const exclusions = listExclusions();
+    const allAssignments = await listAssignments(tx);
+    const exclusions = await listExclusions(tx);
     const warningsMap = recomputeAllAssignmentWarnings(allAssignments, teachers, exclusions);
-    const updateWarnStmt = db.prepare("UPDATE assignments SET warnings = ? WHERE id = ?");
     for (const [id, warns] of warningsMap.entries()) {
-      updateWarnStmt.run(JSON.stringify(warns), id);
+      await tx.execute({
+        sql: "UPDATE assignments SET warnings = ? WHERE id = ?",
+        args: [JSON.stringify(warns), id],
+      });
     }
   });
 
+  const [assignments, reserves] = await Promise.all([listAssignments(), listReserves()]);
   return {
-    assignments: listAssignments(),
-    reserves: listReserves(),
+    assignments,
+    reserves,
   };
 }
 
-export function getTeacherStatistics(): TeacherStats[] {
-  const teachers = listTeachers();
-  const assignments = listAssignments();
-  const reserves = listReserves();
+export async function getTeacherStatistics(): Promise<TeacherStats[]> {
+  const [teachers, assignments, reserves] = await Promise.all([
+    listTeachers(),
+    listAssignments(),
+    listReserves(),
+  ]);
 
   const statsMap = new Map<number, TeacherStats>();
   for (const t of teachers) {

@@ -1,15 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   bulkUpsertTeachers,
+  clearAllTeachers,
   createOrUpdateTeacher,
   listTeachers,
   removeTeacher,
 } from "@/lib/data-access";
-import { getDb } from "@/lib/db";
 
 export async function GET() {
   try {
-    const teachers = listTeachers();
+    const teachers = await listTeachers();
     return NextResponse.json({ teachers });
   } catch (err) {
     return NextResponse.json(
@@ -24,10 +24,10 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
 
     if (Array.isArray(body.rows)) {
-      const result = bulkUpsertTeachers(body.rows, Boolean(body.replaceAll));
+      const result = await bulkUpsertTeachers(body.rows, Boolean(body.replaceAll));
       return NextResponse.json({
         ...result,
-        teachers: listTeachers(),
+        teachers: await listTeachers(),
       });
     }
 
@@ -39,8 +39,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const teacher = createOrUpdateTeacher({ id, civil_id, name, subject, nationality });
-    return NextResponse.json({ teacher, teachers: listTeachers() });
+    const teacher = await createOrUpdateTeacher({ id, civil_id, name, subject, nationality });
+    return NextResponse.json({ teacher, teachers: await listTeachers() });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "خطأ في حفظ بيانات المعلم" },
@@ -55,7 +55,7 @@ export async function DELETE(req: NextRequest) {
     const clearAll = req.nextUrl.searchParams.get("all");
 
     if (clearAll === "true") {
-      getDb().prepare("DELETE FROM teachers").run();
+      await clearAllTeachers();
       return NextResponse.json({ teachers: [] });
     }
 
@@ -63,8 +63,8 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: "معرف المعلم مطلوب" }, { status: 400 });
     }
 
-    removeTeacher(Number(idParam));
-    return NextResponse.json({ teachers: listTeachers() });
+    await removeTeacher(Number(idParam));
+    return NextResponse.json({ teachers: await listTeachers() });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "خطأ في حذف المعلم" },

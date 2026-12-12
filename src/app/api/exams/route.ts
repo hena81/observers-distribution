@@ -1,15 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   bulkUpsertExams,
+  clearAllExams,
   createOrUpdateExam,
   listExams,
   removeExam,
 } from "@/lib/data-access";
-import { getDb } from "@/lib/db";
 
 export async function GET() {
   try {
-    return NextResponse.json({ exams: listExams() });
+    return NextResponse.json({ exams: await listExams() });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "خطأ في جلب جدول الاختبارات" },
@@ -23,8 +23,8 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
 
     if (Array.isArray(body.rows)) {
-      const result = bulkUpsertExams(body.rows, Boolean(body.replaceAll));
-      return NextResponse.json({ ...result, exams: listExams() });
+      const result = await bulkUpsertExams(body.rows, Boolean(body.replaceAll));
+      return NextResponse.json({ ...result, exams: await listExams() });
     }
 
     const { id, exam_date, day_name, period, grade, subject } = body;
@@ -35,8 +35,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const exam = createOrUpdateExam({ id, exam_date, day_name, period, grade, subject });
-    return NextResponse.json({ exam, exams: listExams() });
+    const exam = await createOrUpdateExam({ id, exam_date, day_name, period, grade, subject });
+    return NextResponse.json({ exam, exams: await listExams() });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "خطأ في حفظ الاختبار" },
@@ -51,15 +51,15 @@ export async function DELETE(req: NextRequest) {
     const clearAll = req.nextUrl.searchParams.get("all");
 
     if (clearAll === "true") {
-      getDb().prepare("DELETE FROM exams").run();
+      await clearAllExams();
       return NextResponse.json({ exams: [] });
     }
 
     if (!idParam) {
       return NextResponse.json({ error: "معرف الاختبار مطلوب" }, { status: 400 });
     }
-    removeExam(Number(idParam));
-    return NextResponse.json({ exams: listExams() });
+    await removeExam(Number(idParam));
+    return NextResponse.json({ exams: await listExams() });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "خطأ في حذف الاختبار" },

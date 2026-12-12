@@ -3,7 +3,7 @@ import { createOrUpdateHall, listHalls, removeHall } from "@/lib/data-access";
 
 export async function GET() {
   try {
-    return NextResponse.json({ halls: listHalls() });
+    return NextResponse.json({ halls: await listHalls() });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "خطأ في جلب القاعات" },
@@ -22,14 +22,14 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
-    const hall = createOrUpdateHall({
+    const hall = await createOrUpdateHall({
       id,
       name,
       grade,
       capacity: capacity ? Number(capacity) : null,
       notes,
     });
-    return NextResponse.json({ hall, halls: listHalls() });
+    return NextResponse.json({ hall, halls: await listHalls() });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "خطأ في حفظ بيانات القاعة" },
@@ -44,8 +44,8 @@ export async function DELETE(req: NextRequest) {
     if (!idParam) {
       return NextResponse.json({ error: "معرف القاعة مطلوب" }, { status: 400 });
     }
-    removeHall(Number(idParam));
-    return NextResponse.json({ halls: listHalls() });
+    await removeHall(Number(idParam));
+    return NextResponse.json({ halls: await listHalls() });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "خطأ في حذف القاعة" },

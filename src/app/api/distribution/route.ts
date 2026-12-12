@@ -11,12 +11,19 @@ import {
 
 export async function GET() {
   try {
+    const [assignments, reserves, teachers, exclusions, stats] = await Promise.all([
+      listAssignments(),
+      listReserves(),
+      listTeachers(),
+      listExclusions(),
+      getTeacherStatistics(),
+    ]);
     return NextResponse.json({
-      assignments: listAssignments(),
-      reserves: listReserves(),
-      teachers: listTeachers(),
-      exclusions: listExclusions(),
-      stats: getTeacherStatistics(),
+      assignments,
+      reserves,
+      teachers,
+      exclusions,
+      stats,
     });
   } catch (err) {
     return NextResponse.json(
@@ -30,12 +37,17 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
     const targetDate = body.targetDate ? String(body.targetDate) : undefined;
-    const result = executeAutoDistribution(targetDate);
+    const result = await executeAutoDistribution(targetDate);
+    const [stats, teachers, exclusions] = await Promise.all([
+      getTeacherStatistics(),
+      listTeachers(),
+      listExclusions(),
+    ]);
     return NextResponse.json({
       ...result,
-      stats: getTeacherStatistics(),
-      teachers: listTeachers(),
-      exclusions: listExclusions(),
+      stats,
+      teachers,
+      exclusions,
     });
   } catch (err) {
     return NextResponse.json(
@@ -62,10 +74,10 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "معرف التوزيع مطلوب" }, { status: 400 });
     }
 
-    const updated = updateAssignmentManually(assignmentId, teacher1Id, teacher2Id);
+    const updated = await updateAssignmentManually(assignmentId, teacher1Id, teacher2Id);
     return NextResponse.json({
       ...updated,
-      stats: getTeacherStatistics(),
+      stats: await getTeacherStatistics(),
     });
   } catch (err) {
     return NextResponse.json(

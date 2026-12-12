@@ -170,26 +170,26 @@ test("Soft constraint warning emitted when shortage forces 2 Kuwaitis", () => {
   assert.equal(res.assignments[0].warnings.some((w) => w.code === "NATIONALITY_KUWAITI"), true);
 });
 
-test("SQLite integration: auto distribution and manual edit update reserves and warnings", () => {
+test("SQLite integration: auto distribution and manual edit update reserves and warnings", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "proctor-test-"));
   const dbPath = path.join(tmpDir, "test.db");
   process.env.PROCTOR_DB_PATH = dbPath;
   resetDbForTests();
 
   try {
-    const tRes = bulkUpsertTeachers([
+    const tRes = await bulkUpsertTeachers([
       { civil_id: "1001", name: "أحمد", subject: "الرياضيات", nationality: "كويتي" },
       { civil_id: "1002", name: "محمود", subject: "الفيزياء", nationality: "مصري" },
       { civil_id: "1003", name: "خالد", subject: "الكيمياء", nationality: "كويتي" },
     ]);
     assert.equal(tRes.insertedOrUpdated, 3);
 
-    createOrUpdateHall({ name: "لجنة 1", grade: "العاشر" });
-    bulkUpsertExams([
+    await createOrUpdateHall({ name: "لجنة 1", grade: "العاشر" });
+    await bulkUpsertExams([
       { exam_date: "2026-12-13", period: "الفترة الأولى", grade: "العاشر", subject: "اللغة العربية" },
     ]);
 
-    const auto = executeAutoDistribution();
+    const auto = await executeAutoDistribution();
     assert.equal(auto.assignments.length, 1);
     assert.equal(auto.reserves.length, 1);
     assert.equal(auto.assignments[0].warnings.length, 0);
@@ -199,7 +199,7 @@ test("SQLite integration: auto distribution and manual edit update reserves and 
     const reserveTeacherId = auto.reserves[0].teacher_id;
     const oldTeacher2Id = assignment.teacher2_id!;
 
-    const manual = updateAssignmentManually(assignment.id, assignment.teacher1_id, reserveTeacherId);
+    const manual = await updateAssignmentManually(assignment.id, assignment.teacher1_id, reserveTeacherId);
     assert.equal(manual.reserves.length, 1);
     assert.equal(manual.reserves[0].teacher_id, oldTeacher2Id);
     assert.equal(
@@ -209,7 +209,11 @@ test("SQLite integration: auto distribution and manual edit update reserves and 
   } finally {
     resetDbForTests();
     delete process.env.PROCTOR_DB_PATH;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {
+      // Windows may keep SQLite WAL handle briefly after close
+    }
   }
 });
 

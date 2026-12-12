@@ -8,10 +8,15 @@ import {
 
 export async function GET() {
   try {
+    const [halls, exams, hallSchedules] = await Promise.all([
+      listHalls(),
+      listExams(),
+      listHallSchedules(),
+    ]);
     return NextResponse.json({
-      halls: listHalls(),
-      exams: listExams(),
-      hallSchedules: listHallSchedules(),
+      halls,
+      exams,
+      hallSchedules,
     });
   } catch (err) {
     return NextResponse.json(
@@ -27,8 +32,8 @@ export async function POST(req: NextRequest) {
     if (!Array.isArray(body.items)) {
       return NextResponse.json({ error: "صيغة البيانات غير صحيحة" }, { status: 400 });
     }
-    upsertHallSchedulesBatch(body.items);
-    return NextResponse.json({ hallSchedules: listHallSchedules() });
+    await upsertHallSchedulesBatch(body.items);
+    return NextResponse.json({ hallSchedules: await listHallSchedules() });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "خطأ في تحديث جدول القاعات" },

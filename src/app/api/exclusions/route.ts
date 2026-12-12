@@ -9,10 +9,15 @@ import {
 
 export async function GET() {
   try {
+    const [exclusions, teachers, halls] = await Promise.all([
+      listExclusions(),
+      listTeachers(),
+      listHalls(),
+    ]);
     return NextResponse.json({
-      exclusions: listExclusions(),
-      teachers: listTeachers(),
-      halls: listHalls(),
+      exclusions,
+      teachers,
+      halls,
     });
   } catch (err) {
     return NextResponse.json(
@@ -43,8 +48,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const added = addExclusionsBatch(teacherIds, hallIds, body.reason);
-    return NextResponse.json({ added, exclusions: listExclusions() });
+    const added = await addExclusionsBatch(teacherIds, hallIds, body.reason);
+    return NextResponse.json({ added, exclusions: await listExclusions() });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "خطأ في إضافة الاستبعاد" },
@@ -59,8 +64,8 @@ export async function DELETE(req: NextRequest) {
     if (!idParam) {
       return NextResponse.json({ error: "معرف الاستبعاد مطلوب" }, { status: 400 });
     }
-    removeExclusion(Number(idParam));
-    return NextResponse.json({ exclusions: listExclusions() });
+    await removeExclusion(Number(idParam));
+    return NextResponse.json({ exclusions: await listExclusions() });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "خطأ في حذف الاستبعاد" },
