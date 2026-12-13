@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   LayoutDashboard,
   Users,
@@ -15,6 +15,8 @@ import {
   Menu,
   X,
   ClipboardCheck,
+  LogOut,
+  UserCheck,
 } from "lucide-react";
 
 const NAV_ITEMS = [
@@ -28,9 +30,55 @@ const NAV_ITEMS = [
   { href: "/reports", label: "التقارير والطباعة", icon: FileSpreadsheet },
 ];
 
+interface CurrentUser {
+  id: number;
+  username: string;
+  displayName: string;
+  role: string;
+}
+
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [user, setUser] = useState<CurrentUser | null>(null);
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  const isAuthPage = pathname === "/login";
+
+  useEffect(() => {
+    if (isAuthPage) return;
+    let cancelled = false;
+    fetch("/api/auth/me")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.user) {
+          setUser(data.user);
+        }
+      })
+      .catch(() => {
+        // ignore
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthPage, pathname]);
+
+  const handleLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+      setUser(null);
+      router.push("/login");
+      router.refresh();
+    } finally {
+      setLoggingOut(false);
+    }
+  };
+
+  if (isAuthPage) {
+    return <>{children}</>;
+  }
 
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-[#f5f7fb] text-slate-900">
@@ -88,9 +136,32 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           })}
         </nav>
 
-        <div className="p-4 border-t border-white/10 text-xs text-slate-300">
-          <p className="font-medium text-slate-200">الحفظ المحلي مفعّل</p>
-          <p className="mt-0.5 opacity-80">قاعدة بيانات SQLite محلية</p>
+        <div className="p-4 border-t border-white/10 space-y-3 text-xs text-slate-300">
+          {user && (
+            <div className="flex items-center justify-between gap-2 bg-white/5 px-3 py-2 rounded-xl">
+              <div className="flex items-center gap-2 min-w-0">
+                <UserCheck className="w-4 h-4 text-sky-300 shrink-0" />
+                <div className="truncate">
+                  <p className="font-semibold text-white truncate">{user.displayName}</p>
+                  <p className="text-[11px] text-slate-400 truncate">@{user.username}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                disabled={loggingOut}
+                title="تسجيل الخروج"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 font-medium transition-colors shrink-0 disabled:opacity-50 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>خروج</span>
+              </button>
+            </div>
+          )}
+          <div>
+            <p className="font-medium text-slate-200">الحفظ المحلي مفعّل</p>
+            <p className="mt-0.5 opacity-80">قاعدة بيانات SQLite محلية</p>
+          </div>
         </div>
       </aside>
 

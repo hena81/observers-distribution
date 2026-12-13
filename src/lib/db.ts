@@ -122,6 +122,14 @@ const SCHEMA_STATEMENTS = [
     FOREIGN KEY (teacher_id) REFERENCES teachers(id) ON DELETE CASCADE,
     UNIQUE(exam_date, teacher_id)
   )`,
+  `CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,
+    display_name TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'admin',
+    password_hash TEXT NOT NULL,
+    created_at TEXT DEFAULT (datetime('now'))
+  )`,
 ];
 
 async function initSchema(db: Client, isLocalFile: boolean): Promise<void> {
