@@ -79,3 +79,43 @@ export async function authenticateUser(
     role: String(row.role),
   };
 }
+
+export async function changeUserPassword(
+  userId: number,
+  currentPassword: string,
+  newPassword: string
+): Promise<{ ok: true } | { ok: false; error: string; status: number }> {
+  await ensureDefaultAdmin();
+  const db = await getDb();
+
+  const res = await db.execute({
+    sql: `SELECT id, password_hash FROM users WHERE id = ? LIMIT 1`,
+    args: [userId],
+  });
+
+  const row = res.rows[0];
+  if (!row) {
+    return { ok: false, error: "لم يتم العثور على الحساب", status: 404 };
+  }
+
+  const storedHash = String(row.password_hash ?? "");
+  if (!verifyPassword(currentPassword, storedHash)) {
+    return { ok: false, error: "كلمة المرور الحالية غير صحيحة", status: 400 };
+  }
+
+  if (verifyPassword(newPassword, storedHash)) {
+    return {
+      ok: false,
+      error: "يجب أن تكون كلمة المرور الجديدة مختلفة عن كلمة المرور الحالية",
+      status: 400,
+    };
+  }
+
+  const newHash = hashPassword(newPassword);
+  await db.execute({
+    sql: `UPDATE users SET password_hash = ? WHERE id = ?`,
+    args: [newHash, userId],
+  });
+
+  return { ok: true };
+}

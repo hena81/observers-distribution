@@ -17,6 +17,7 @@ import {
   ClipboardCheck,
   LogOut,
   UserCheck,
+  KeyRound,
 } from "lucide-react";
 
 const NAV_ITEMS = [
@@ -28,6 +29,7 @@ const NAV_ITEMS = [
   { href: "/exclusions", label: "استبعاد من لجان", icon: ShieldBan },
   { href: "/distribution", label: "التوزيع والاحتياط", icon: Shuffle },
   { href: "/reports", label: "التقارير والطباعة", icon: FileSpreadsheet },
+  { href: "/change-password", label: "تغيير كلمة المرور", icon: KeyRound },
 ];
 
 interface CurrentUser {
